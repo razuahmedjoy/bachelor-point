@@ -93,7 +93,7 @@ try {
     }
     console.log(`Created ${created} demo listings`);
   } else {
-    console.log(`Listings already exist (${n}); demo listings not added`);
+    console.log(demo ? `Listings already exist (${n}); demo listings not added` : `Demo listings off (production)`);
   }
 } finally {
   await dataSource.destroy();

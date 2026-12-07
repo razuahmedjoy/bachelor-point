@@ -2,81 +2,75 @@
 
 | Part | Where | How it updates |
 | --- | --- | --- |
-| API, Postgres + PostGIS, Redis | Your server, in Docker | GitHub Actions, after CI passes on `main` |
-| HTTPS for the API | Caddy on the same server | Certificates issue and renew themselves |
-| Website (`web/`) | Vercel | Vercel's GitHub integration: `main` → production, pull requests → preview links |
+| API | Server `160.250.95.26`, pm2 app `bachelor-api` on `127.0.0.1:4200` | GitHub Actions, after CI passes on `main` |
+| HTTPS for the API | nginx site `bachelor-api` + Let's Encrypt (certbot renews it) | – |
+| Database | The server's PostgreSQL 16 (+ PostGIS), database `bachelor_dhaka`, user `bachelor` | Migrations run on each release |
+| Queue | Redis on `127.0.0.1:6379` (128 MB cap) | – |
+| Website (`web/`) | Vercel | `main` → production, pull requests → preview links |
+
+Public API: <https://bachelor-api.160-250-95-26.sslip.io> (`/health`, `/ready`, `/v1/...`).
 
 ## How a change reaches production
 
-1. Push a branch and open a pull request. **CI** (`.github/workflows/ci.yml`) lints, typechecks, tests and builds both apps and checks the Docker image builds. Vercel comments a preview link.
-2. Merge to `main`. Vercel deploys the site. CI runs again on `main`. When it passes, **Deploy API** (`.github/workflows/deploy-api.yml`):
-   - builds the API image and pushes it to `ghcr.io/razuahmedjoy/bachelor-point-api` (tagged with the commit and `latest`);
-   - copies this folder to `~/bachelor-point` on the server and runs `release.sh`: it pulls the image, runs migrations, makes sure the admin account exists, swaps the API container, and waits for `/ready`;
-   - if the new API doesn't become ready, `release.sh` puts the previous image back and the job fails.
+1. Push a branch and open a pull request. **CI** (`.github/workflows/ci.yml`) lints, typechecks, tests and builds both apps. Vercel comments a preview link.
+2. Merge to `main`. Vercel deploys the site. CI runs again; when it passes, **Deploy API** (`.github/workflows/deploy-api.yml`):
+   - compiles the API on GitHub's Ubuntu 24.04 runner (same OS as the server) and bundles it with production dependencies, so the server never builds anything;
+   - uploads it and runs `release.sh` on the server: unpack into `releases/<id>/`, run migrations, make sure the admin account exists, point `current` at the new build, restart it under pm2, wait for `/ready`;
+   - if the new build doesn't become ready, `current` goes back to the previous build and the job fails.
 3. To redeploy without a code change, run **Deploy API** from the Actions tab.
 
-Deploys stay off until the `API_URL` variable below is set.
+Deploys are switched off if the `API_URL` repository variable is removed.
 
 Recommended: in GitHub → Settings → Branches, protect `main` so it needs a pull request and green CI checks.
 
-## One-time server setup
+## On the server
 
-On the server (Ubuntu or Debian), as the deploy user:
-
-```bash
-# Docker with the compose plugin
-curl -fsSL https://get.docker.com | sh
-sudo usermod -aG docker "$USER"   # log out and back in afterwards
-
-# App folder and its secrets
-mkdir -p ~/bachelor-point && cd ~/bachelor-point
-# copy deploy/.env.example here as .env, fill it in, then:
-chmod 600 .env
-
-# Firewall: SSH and web only
-sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw allow 443/udp && sudo ufw enable
+```
+~/apps/bachelor-point/
+  shared/.env              secrets (chmod 600): database, JWT, Cloudinary, admin password
+  releases/<id>/           the last 5 builds
+  current -> releases/<id>
+  release.sh  backup.sh  ecosystem.config.cjs   (copied from deploy/ on each release)
 ```
 
-Point the API's domain (e.g. `api.yourdomain.com`) at the server with a DNS **A record** before the first deploy, so Caddy can get a certificate. Without a domain, `api.<ip-with-dashes>.sslip.io` (e.g. `api.203-0-113-7.sslip.io`) works the same way.
+```bash
+pm2 ls                                   # status
+pm2 logs bachelor-api                    # logs
+nano ~/apps/bachelor-point/shared/.env   # change settings, then:
+pm2 restart bachelor-api --update-env
 
-Nightly database backups (kept 14 days in `~/bachelor-point/backups`):
+# Roll back to an earlier build
+ls ~/apps/bachelor-point/releases
+~/apps/bachelor-point/release.sh <id>
+
+# Admin password for the site
+grep ADMIN_ ~/apps/bachelor-point/shared/.env
+```
+
+Nightly database backups (kept 14 days in `~/apps/bachelor-point/backups`):
 
 ```bash
-(crontab -l 2>/dev/null; echo "30 3 * * * $HOME/bachelor-point/backup.sh >> $HOME/bachelor-point/backups/backup.log 2>&1") | crontab -
+(crontab -l 2>/dev/null; echo "30 3 * * * $HOME/apps/bachelor-point/backup.sh >> $HOME/apps/bachelor-point/backups/backup.log 2>&1") | crontab -
 ```
 
 ## GitHub settings
 
-**Settings → Environments → `production`**:
-
-| Kind | Name | Value |
-| --- | --- | --- |
-| Secret | `SSH_HOST` | server IP or hostname |
-| Secret | `SSH_USER` | deploy user, e.g. `razuahmedjoy` |
-| Secret | `SSH_PRIVATE_KEY` | private key of a key pair made only for deploys |
-| Secret | `SSH_KNOWN_HOSTS` | output of `ssh-keyscan -p <port> <host>` |
-| Secret | `SSH_PORT` | only if SSH isn't on 22 |
-| Variable | `API_URL` | `https://api.yourdomain.com` |
-
-The deploy key: `ssh-keygen -t ed25519 -f bachelor_deploy -N ""`, append `bachelor_deploy.pub` to the server user's `~/.ssh/authorized_keys`, and paste `bachelor_deploy` into `SSH_PRIVATE_KEY`.
+**Settings → Environments → `production`**: secrets `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY` (a key used only by GitHub Actions, listed as `github-actions@bachelor-point` in the server's `~/.ssh/authorized_keys`), `SSH_KNOWN_HOSTS`; variable `API_URL`. The repository-level `API_URL` variable turns deploys on.
 
 ## Vercel
 
-Import the repository in Vercel with **Root Directory** `web` (framework: Next.js). Environment variables (Production and Preview):
+Project root directory `web` (framework: Next.js). Environment variables for Production and Preview:
 
 | Name | Value |
 | --- | --- |
-| `NEXT_PUBLIC_API_URL` | `https://api.yourdomain.com/v1` |
-| `NEXT_PUBLIC_SITE_URL` | the site's URL, e.g. `https://bachelor-point.vercel.app` |
+| `NEXT_PUBLIC_API_URL` | `https://bachelor-api.160-250-95-26.sslip.io/v1` |
+| `NEXT_PUBLIC_SITE_URL` | the site's URL |
 | `NEXT_PUBLIC_MAP_STYLE` | `dark`, `detailed` or `light` |
 
-Add the site's URL to `CORS_ORIGINS` in the server's `.env`.
+The site's URL must be in `CORS_ORIGINS` in the server's `shared/.env`.
 
-## Day to day
+## Using your own domain later
 
-```bash
-cd ~/bachelor-point
-docker compose -f docker-compose.prod.yml --env-file .env ps          # status
-docker compose -f docker-compose.prod.yml --env-file .env logs -f api # API logs
-./release.sh ghcr.io/razuahmedjoy/bachelor-point-api:sha-<commit>     # roll back or forward to any build
-```
+1. DNS: an A record for e.g. `api.yourdomain.com` → `160.250.95.26`.
+2. On the server: copy `deploy/nginx/bachelor-api.conf` with `__DOMAIN__` replaced, get a certificate with `sudo certbot certonly --webroot -w /var/www/letsencrypt -d api.yourdomain.com`, then `sudo nginx -t && sudo systemctl reload nginx`.
+3. Update `API_URL` in GitHub and `NEXT_PUBLIC_API_URL` in Vercel.

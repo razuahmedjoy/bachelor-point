@@ -92,9 +92,9 @@ Sign in at `/en/login` with `ADMIN_EMAIL` / `ADMIN_PASSWORD` from `api/.env` to 
 
 ## Deployment and CI/CD
 
-- **API**: Docker on your own server (Postgres/PostGIS, Redis, API, Caddy for HTTPS), see [deploy/README.md](deploy/README.md).
+- **API**: your own server: pm2 behind nginx (HTTPS via Let's Encrypt), PostgreSQL + PostGIS and Redis; see [deploy/README.md](deploy/README.md).
 - **Website**: Vercel, project root `web/`.
-- **Flow**: work on a branch → open a pull request → CI runs (lint, typecheck, tests, builds) and Vercel posts a preview link → merge to `main` → Vercel deploys the site and, once CI is green, GitHub Actions builds the API image and releases it on the server (migrations, health check, automatic rollback).
+- **Flow**: work on a branch → open a pull request → CI runs (lint, typecheck, tests, builds) and Vercel posts a preview link → merge to `main` → Vercel deploys the site and, once CI is green, GitHub Actions builds the API and releases it on the server (migrations, health check, automatic rollback).
 
 ## Still to do
 

@@ -1,13 +1,13 @@
 name: Deploy API
 
 # Runs after CI passes on main (or by hand from the Actions tab):
-#   1. build the API image and push it to GitHub Container Registry
-#   2. copy deploy/ to the server and run release.sh over SSH
-#      (pull → migrate → swap → health check → automatic rollback on failure)
+#   1. compile the API and bundle it with its production dependencies
+#   2. upload the bundle to the server and run release.sh over SSH
+#      (unpack → migrate → switch → pm2 restart → health check → rollback on failure)
 #   3. smoke-test the public URL
 #
 # Needs, under Settings → Environments → production:
-#   secrets: SSH_HOST, SSH_USER, SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS  (optional: SSH_PORT)
+#   secrets:   SSH_HOST, SSH_USER, SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS  (optional: SSH_PORT)
 #   variables: API_URL (e.g. https://api.example.com); deploys are skipped until it's set
 on:
   workflow_run:
@@ -22,47 +22,53 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 env:
-  IMAGE: ghcr.io/${{ github.repository }}-api
+  NODE_VERSION: 22
+  PNPM_VERSION: 11.13.1
 
 jobs:
   build:
-    name: Build & push image
+    name: Build release bundle
     # Skipped until the server is set up (the API_URL variable is the switch).
     if: >-
       vars.API_URL != '' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04 # same OS as the server, so native modules (sharp) match
+    timeout-minutes: 15
     outputs:
-      image: ${{ steps.tag.outputs.image }}
+      release: ${{ steps.id.outputs.release }}
+    defaults:
+      run:
+        working-directory: api
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - id: tag
-        run: echo "image=${IMAGE,,}:sha-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - id: id
+        run: echo "release=$(date -u +%Y%m%d%H%M%S)-$(git rev-parse --short=10 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v5
         with:
-          context: api
-          push: true
-          tags: |
-            ${{ steps.tag.outputs.image }}
-            ${{ env.IMAGE }}:latest
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha || github.sha }}
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,scope=api,mode=max
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: api/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Bundle with production dependencies only
+        run: |
+          rm -rf node_modules
+          pnpm install --frozen-lockfile --prod
+          tar -czf "$RUNNER_TEMP/api.tgz" dist node_modules package.json
+          ls -lh "$RUNNER_TEMP/api.tgz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-bundle
+          path: ${{ runner.temp }}/api.tgz
+          retention-days: 7
 
   deploy:
     name: Release on server
@@ -73,14 +79,16 @@ jobs:
       name: production
       url: ${{ vars.API_URL }}
     env:
-      SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
-      TARGET: ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}
-      APP_DIR: bachelor-point
+      RELEASE: ${{ needs.build.outputs.release }}
+      APP_DIR: apps/bachelor-point
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: deploy
+      - uses: actions/download-artifact@v4
+        with:
+          name: api-bundle
       - name: Set up SSH
         run: |
           install -m 700 -d ~/.ssh
@@ -91,20 +99,18 @@ jobs:
           Host target
             HostName ${{ secrets.SSH_HOST }}
             User ${{ secrets.SSH_USER }}
-            Port $SSH_PORT
+            Port ${{ secrets.SSH_PORT || '22' }}
             IdentityFile ~/.ssh/id_deploy
             IdentitiesOnly yes
             StrictHostKeyChecking yes
           CFG
-      - name: Copy deploy files
+      - name: Upload
         run: |
-          ssh target "mkdir -p ~/$APP_DIR"
-          scp deploy/docker-compose.prod.yml deploy/Caddyfile deploy/release.sh deploy/backup.sh deploy/.env.example target:~/$APP_DIR/
+          ssh target "mkdir -p ~/$APP_DIR/releases"
+          scp deploy/release.sh deploy/backup.sh deploy/ecosystem.config.cjs target:~/$APP_DIR/
+          scp api.tgz "target:~/$APP_DIR/releases/$RELEASE.tgz"
       - name: Release
-        run: |
-          # A short-lived token lets the server pull the private image; it's removed afterwards.
-          echo "${{ secrets.GITHUB_TOKEN }}" | ssh target "docker login ghcr.io -u ${{ github.actor }} --password-stdin" >/dev/null
-          ssh target "cd ~/$APP_DIR && chmod +x release.sh backup.sh && ./release.sh '${{ needs.build.outputs.image }}'; status=\$?; docker logout ghcr.io >/dev/null; exit \$status"
+        run: ssh target "chmod +x ~/$APP_DIR/release.sh ~/$APP_DIR/backup.sh && ~/$APP_DIR/release.sh '$RELEASE'"
       - name: Smoke test
         run: |
           for i in $(seq 1 10); do
@@ -114,4 +120,4 @@ jobs:
           echo "API did not answer at ${{ vars.API_URL }}/ready"; exit 1
       - name: Summary
         if: always()
-        run: echo "Deployed \`${{ needs.build.outputs.image }}\` → ${{ vars.API_URL }}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Release \`$RELEASE\` → ${{ vars.API_URL }}" >> "$GITHUB_STEP_SUMMARY"

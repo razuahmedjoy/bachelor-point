@@ -55,4 +55,5 @@ const server = app.getHttpServer();
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
-await app.listen(process.env.PORT ?? 4000, '0.0.0.0');
+// HOST=127.0.0.1 in production behind nginx, so the port isn't reachable from outside.
+await app.listen(process.env.PORT ?? 4000, process.env.HOST ?? '0.0.0.0');
