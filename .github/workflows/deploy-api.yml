@@ -40,7 +40,7 @@ jobs:
     outputs:
       image: ${{ steps.tag.outputs.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - id: tag
@@ -77,7 +77,7 @@ jobs:
       TARGET: ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}
       APP_DIR: bachelor-point
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: deploy
