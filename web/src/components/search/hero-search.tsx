@@ -22,7 +22,7 @@ export function HeroSearch({
 }) {
   const [area, setArea] = useState<AreaSummary | null>(null);
   return (
-    <form action={`/${locale}/search`} className="card mt-8 flex max-w-3xl flex-col gap-2 p-2 sm:flex-row">
+    <form action={`/${locale}/search`} className="card relative z-20 mt-8 flex max-w-3xl flex-col gap-2 p-2 sm:flex-row">
       <AreaCombobox
         areas={areas}
         value={area}

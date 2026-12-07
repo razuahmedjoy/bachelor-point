@@ -20,7 +20,7 @@ export default async function HomePage({ params }: PageProps<'/[lang]'>) {
   return (
     <>
       {/* Hero: a plain GET form, so search works before any JavaScript loads */}
-      <section className="relative overflow-hidden border-b border-line bg-gradient-to-b from-brand-50 to-canvas">
+      <section className="relative border-b border-line bg-gradient-to-b from-brand-50 to-canvas">
         <div className="container-page py-14 sm:py-20">
           <div className="max-w-2xl">
             <h1 className="font-display text-3xl font-bold leading-tight text-ink sm:text-5xl">{dict.home.heroTitle}</h1>
