@@ -1,0 +1,35 @@
+# Local infrastructure for Bachelor Dhaka.
+# `docker compose up -d` starts PostgreSQL (with PostGIS) and Redis.
+# The api/ and web/ apps run on the host with `pnpm dev` / `pnpm start:dev`.
+services:
+  postgres:
+    image: postgis/postgis:17-3.5
+    container_name: bachelor-dhaka-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bachelor
+      POSTGRES_PASSWORD: bachelor
+      POSTGRES_DB: bachelor_dhaka
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bachelor -d bachelor_dhaka"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: bachelor-dhaka-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redisdata:/data
+
+volumes:
+  pgdata:
+  redisdata:

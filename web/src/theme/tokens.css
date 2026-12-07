@@ -1,0 +1,87 @@
+/*
+ * ─────────────────────────────────────────────────────────────
+ *  Bachelor Dhaka — design tokens. THE single source of truth.
+ * ─────────────────────────────────────────────────────────────
+ *  Every color, radius, shadow and font used by the site (and by
+ *  the map, which reads these variables at runtime) comes from here.
+ *  To re-skin the site, change the values below; nothing else.
+ *
+ *  Tailwind v4 turns each `--color-*` into utilities (`bg-brand-500`,
+ *  `text-ink`, `border-line`, ...), `--radius-*` into `rounded-*`,
+ *  `--shadow-*` into `shadow-*` and `--font-*` into `font-*`.
+ *  Fonts themselves are loaded in ./fonts.ts.
+ */
+
+@theme static {
+  /* Brand: fresh, light green */
+  --color-brand-50: #effaf4;
+  --color-brand-100: #d9f2e4;
+  --color-brand-200: #b5e5cb;
+  --color-brand-300: #84d1aa;
+  --color-brand-400: #4fb886;
+  --color-brand-500: #2b9b6a;
+  --color-brand-600: #1f7d55;
+  --color-brand-700: #1a6446;
+  --color-brand-800: #174f39;
+  --color-brand-900: #134130;
+
+  /* Surfaces: a barely-green white, so the page feels light but not sterile */
+  --color-canvas: #f5faf7;        /* page background */
+  --color-surface: #ffffff;       /* cards, panels */
+  --color-surface-muted: #eef5f1; /* inputs, subtle fills */
+  --color-line: #dde9e2;          /* borders, dividers */
+  --color-line-strong: #c4d8cc;
+
+  /* Text */
+  --color-ink: #12261c;       /* headings, body */
+  --color-ink-soft: #3d5247;  /* secondary text */
+  --color-ink-muted: #6b7f74; /* hints, captions */
+  --color-on-brand: #ffffff;
+
+  /* Feedback */
+  --color-success: #1f9d5c;
+  --color-warning: #c98a12;
+  --color-danger: #d14343;
+  --color-info: #2f7fbf;
+
+  /* Listing age: fresh grabs attention, stale (older than 7 days) recedes */
+  --color-age-fresh: #1f9d5c;
+  --color-age-fresh-bg: #e3f6ec;
+  --color-age-recent: #3d5247;
+  --color-age-recent-bg: #eef2ef;
+  --color-age-stale: #9a6b12;
+  --color-age-stale-bg: #fbf1dc;
+
+  /* Map (read by the map at runtime, see components/map/base.ts). Chosen to
+     read well on the dark map (default) and on the light/detailed ones. */
+  --color-map-pin: #1f7d55;            /* exact location: solid green pill */
+  --color-map-pin-text: #ffffff;
+  --color-map-pin-approx: #ffffff;     /* "somewhere in this area": white pill */
+  --color-map-pin-approx-text: #1f7d55;
+  --color-map-pin-stale: #b9c4be;      /* older than 7 days: muted grey pill */
+  --color-map-pin-stale-text: #3d4a43;
+  --color-map-cluster: #2b9b6a;
+  --color-map-area-fill: #4fb886;
+  --color-map-area-line: #6fd3a3;
+  --color-map-selected: #f5b83d;       /* the pin whose card is open */
+  --color-map-selected-text: #1d2b24;
+
+  /* Shape */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 1px 2px rgb(18 38 28 / 0.04), 0 4px 16px rgb(18 38 28 / 0.05);
+  --shadow-raised: 0 2px 6px rgb(18 38 28 / 0.06), 0 12px 32px rgb(18 38 28 / 0.1);
+  --shadow-focus: 0 0 0 3px rgb(43 155 106 / 0.25);
+
+  /* Typography (families are injected by next/font in fonts.ts) */
+  --font-sans: var(--font-latin), var(--font-bangla), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-latin), var(--font-bangla), ui-sans-serif, system-ui, sans-serif;
+
+  /* Layout */
+  --header-height: 4rem;
+  --container-page: 80rem;
+}

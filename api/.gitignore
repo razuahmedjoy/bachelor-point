@@ -1,0 +1,21 @@
+# compiled output
+/dist
+/node_modules
+/coverage
+
+# env
+.env
+.env.*
+!.env.example
+
+# logs
+*.log
+
+# IDE
+.idea
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+
+# uploaded photos (local storage driver)
+/uploads
