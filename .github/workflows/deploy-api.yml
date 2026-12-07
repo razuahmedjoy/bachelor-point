@@ -1,0 +1,117 @@
+name: Deploy API
+
+# Runs after CI passes on main (or by hand from the Actions tab):
+#   1. build the API image and push it to GitHub Container Registry
+#   2. copy deploy/ to the server and run release.sh over SSH
+#      (pull → migrate → swap → health check → automatic rollback on failure)
+#   3. smoke-test the public URL
+#
+# Needs, under Settings → Environments → production:
+#   secrets: SSH_HOST, SSH_USER, SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS  (optional: SSH_PORT)
+#   variables: API_URL (e.g. https://api.example.com); deploys are skipped until it's set
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}-api
+
+jobs:
+  build:
+    name: Build & push image
+    # Skipped until the server is set up (the API_URL variable is the switch).
+    if: >-
+      vars.API_URL != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.tag.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - id: tag
+        run: echo "image=${IMAGE,,}:sha-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: api
+          push: true
+          tags: |
+            ${{ steps.tag.outputs.image }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha || github.sha }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+  deploy:
+    name: Release on server
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ vars.API_URL }}
+    env:
+      SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+      TARGET: ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}
+      APP_DIR: bachelor-point
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: deploy
+      - name: Set up SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          cat >> ~/.ssh/config <<CFG
+          Host target
+            HostName ${{ secrets.SSH_HOST }}
+            User ${{ secrets.SSH_USER }}
+            Port $SSH_PORT
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          CFG
+      - name: Copy deploy files
+        run: |
+          ssh target "mkdir -p ~/$APP_DIR"
+          scp deploy/docker-compose.prod.yml deploy/Caddyfile deploy/release.sh deploy/backup.sh deploy/.env.example target:~/$APP_DIR/
+      - name: Release
+        run: |
+          # A short-lived token lets the server pull the private image; it's removed afterwards.
+          echo "${{ secrets.GITHUB_TOKEN }}" | ssh target "docker login ghcr.io -u ${{ github.actor }} --password-stdin" >/dev/null
+          ssh target "cd ~/$APP_DIR && chmod +x release.sh backup.sh && ./release.sh '${{ needs.build.outputs.image }}'; status=\$?; docker logout ghcr.io >/dev/null; exit \$status"
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 10); do
+            curl -fsS "${{ vars.API_URL }}/ready" && exit 0
+            sleep 3
+          done
+          echo "API did not answer at ${{ vars.API_URL }}/ready"; exit 1
+      - name: Summary
+        if: always()
+        run: echo "Deployed \`${{ needs.build.outputs.image }}\` → ${{ vars.API_URL }}" >> "$GITHUB_STEP_SUMMARY"
